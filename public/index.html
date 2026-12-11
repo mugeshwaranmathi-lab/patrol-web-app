@@ -1,0 +1,320 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="theme-color" content="#0f172a">
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230f172a'/%3E%3Cpath d='M16 5l9 3.5v7c0 5.5-3.8 9.6-9 11.5-5.2-1.9-9-6-9-11.5v-7L16 5z' fill='%232563eb'/%3E%3Cpath d='M12.5 16l2.5 2.5 5-5' fill='none' stroke='%23ffffff' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+  <title>Patrol</title>
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <header id="app-header" class="app-header" hidden>
+    <div class="header-inner">
+      <div class="header-left">
+        <button type="button" id="btn-back" class="header-btn" aria-label="Back to Home" hidden>
+          ← <span id="btn-back-label">Home</span>
+        </button>
+        <div class="header-officer" id="header-officer-meta">Officer</div>
+      </div>
+      <div class="header-right">
+        <span id="online-pill" class="online-dot-pill is-online"><i aria-hidden="true"></i><span id="online-pill-text">Online</span></span>
+        <button type="button" id="btn-logout" class="header-btn">Logout</button>
+      </div>
+    </div>
+  </header>
+
+  <main>
+    <!-- 1. LOGIN -->
+    <section id="screen-login" class="login-screen" aria-labelledby="login-heading">
+      <div class="login-card">
+        <h1 id="login-heading" class="login-title">LOGIN</h1>
+
+        <form id="login-form" novalidate>
+          <div class="field">
+            <label for="login-userid">USER ID</label>
+            <input type="text" id="login-userid" name="userId" required autocomplete="username" placeholder="OFF-101" spellcheck="false">
+            <div class="error-msg">Enter USER ID</div>
+          </div>
+
+          <div class="field">
+            <label for="login-password">PASSWORD</label>
+            <div class="pw-wrap">
+              <input type="password" id="login-password" name="password" required minlength="4" autocomplete="current-password" placeholder="••••••">
+              <button type="button" id="toggle-password" class="pw-toggle" aria-label="Reveal entered characters">Show</button>
+            </div>
+            <div class="error-msg">Enter PASSWORD</div>
+          </div>
+
+          <div id="login-server-error" class="alert-err" role="alert" hidden></div>
+          <button type="submit" id="btn-login-submit" class="btn btn-primary btn-full">LOGIN</button>
+        </form>
+
+        <div class="demo-row">
+          <button type="button" class="link-btn" data-uid="OFF-101" data-pw="patrol123">OFF-101</button>
+          <span>•</span>
+          <button type="button" class="link-btn" data-uid="OFF-102" data-pw="patrol123">OFF-102</button>
+          <span>•</span>
+          <button type="button" class="link-btn" data-uid="SUP-01" data-pw="admin123">SUP-01</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- 2. HOME -->
+    <section id="screen-home" hidden aria-labelledby="home-heading">
+      <div class="container">
+        <div class="home-top">
+          <h1 id="home-heading">Home</h1>
+          <div id="home-clock" class="home-clock tabular-nums">—</div>
+        </div>
+
+        <div class="home-actions">
+          <button type="button" id="nav-patrol" class="big-tile tile-patrol">
+            <svg viewBox="0 0 24 24" width="34" height="34" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+              <rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/>
+              <rect x="3" y="14" width="7" height="7" rx="1"/><path d="M14 14h3v3h-3z"/><path d="M20 14v6h-6"/>
+            </svg>
+            <span>Patrol</span>
+          </button>
+
+          <button type="button" id="nav-records" class="big-tile tile-records">
+            <svg viewBox="0 0 24 24" width="34" height="34" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+              <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/>
+              <line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/>
+            </svg>
+            <span>Records</span>
+          </button>
+        </div>
+
+        <div class="home-links">
+          <button type="button" id="btn-open-qr-sheet" class="btn btn-outline btn-sm">QR Codes</button>
+          <a id="home-drive-link" href="#" target="_blank" rel="noopener noreferrer" class="btn btn-outline btn-sm">Google Drive ↗</a>
+        </div>
+      </div>
+    </section>
+
+    <!-- 3. PATROL -->
+    <section id="screen-patrol" hidden aria-labelledby="patrol-heading">
+      <div class="container">
+        <div class="page-head">
+          <h1 id="patrol-heading">Patrol</h1>
+          <!-- Single Start / End Toggle Button -->
+          <button type="button" id="btn-patrol-toggle" class="btn btn-green">START PATROL</button>
+        </div>
+
+        <div class="timer-strip">
+          <div><small>Total Time</small><strong id="patrol-total-timer" class="tabular-nums">00:00:00</strong></div>
+          <div><small>Point Time</small><strong id="patrol-leg-timer" class="tabular-nums">00:00</strong></div>
+          <div><small>Checked</small><strong id="patrol-points-progress" class="tabular-nums">0 / 6</strong></div>
+        </div>
+
+        <!-- Scan Points: Scan QR & Manual Entry (No Only) -->
+        <div class="patrol-grid">
+          <div class="card">
+            <h2 class="card-title">SCAN QR</h2>
+            <button type="button" id="btn-scan-qr" class="btn btn-primary btn-full">SCAN QR</button>
+            <label class="btn btn-outline btn-full btn-mt file-label">
+              <span>QR Image</span>
+              <input type="file" id="qr-image-input" accept="image/*" hidden>
+            </label>
+          </div>
+
+          <div class="card">
+            <h2 class="card-title">MANUAL ENTRY (NO ONLY)</h2>
+            <form id="manual-entry-form" novalidate>
+              <div class="inline-row">
+                <input type="text" id="manual-point-input" inputmode="numeric" pattern="[0-9]+" required placeholder="01" autocomplete="off" aria-label="Point Number">
+                <button type="submit" class="btn btn-dark">OPEN</button>
+              </div>
+              <div class="error-msg">Enter number only</div>
+              <div id="manual-location-preview" class="loc-match" hidden></div>
+            </form>
+          </div>
+        </div>
+
+        <!-- Checked Points -->
+        <div class="card">
+          <h2 class="card-title">CHECKED</h2>
+          <div id="patrol-checklist" class="cp-list"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 4. OPENED ENTRY -->
+    <section id="screen-entry" hidden aria-labelledby="entry-heading">
+      <div class="container narrow">
+        <div class="page-head">
+          <h1 id="entry-heading">Point 01</h1>
+          <span id="entry-method-badge" class="pill pill-blue">QR</span>
+        </div>
+
+        <div class="timer-strip">
+          <div><small>Point Time</small><strong id="entry-point-timer" class="tabular-nums">00:00</strong></div>
+          <div><small>Entry Time</small><strong id="entry-inspect-timer" class="tabular-nums">00:00</strong></div>
+          <div><small>Total Time</small><strong id="entry-total-timer" class="tabular-nums">00:00:00</strong></div>
+        </div>
+
+        <form id="point-entry-form" class="card" novalidate>
+          <div class="field">
+            <label for="entry-datetime">Date &amp; Time 🔒</label>
+            <input type="text" id="entry-datetime" readonly aria-readonly="true" class="locked tabular-nums">
+          </div>
+
+          <div class="field">
+            <label for="entry-officer">Officer Name</label>
+            <input type="text" id="entry-officer" readonly aria-readonly="true" class="locked">
+          </div>
+
+          <div class="field">
+            <label for="entry-location">Location</label>
+            <input type="text" id="entry-location" required placeholder="Location name">
+            <div class="error-msg">Enter location</div>
+          </div>
+
+          <div class="field">
+            <label>Photo / Video</label>
+            <div class="media-row">
+              <label class="btn btn-outline file-label">
+                <span>Photo</span>
+                <input type="file" id="entry-photo-input" accept="image/*" capture="environment" hidden>
+              </label>
+              <label class="btn btn-outline file-label">
+                <span>Video</span>
+                <input type="file" id="entry-video-input" accept="video/*" capture="environment" hidden>
+              </label>
+              <button type="button" id="btn-live-camera" class="btn btn-outline">Camera</button>
+            </div>
+            <div id="entry-media-preview" class="media-box" hidden>
+              <img id="entry-img-preview" alt="Photo preview" hidden>
+              <video id="entry-vid-preview" controls playsinline hidden></video>
+              <div class="media-meta">
+                <span id="entry-media-filename"></span>
+                <button type="button" id="btn-clear-media" class="btn-del">Remove</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="field">
+            <label for="entry-remarks">Remarks</label>
+            <textarea id="entry-remarks" rows="3" placeholder="Remarks..."></textarea>
+          </div>
+
+          <div id="entry-error" class="alert-err" role="alert" hidden></div>
+
+          <div class="form-actions">
+            <button type="button" id="btn-cancel-entry" class="btn btn-outline">Cancel</button>
+            <button type="submit" id="btn-submit-entry" class="btn btn-green">CHECKED</button>
+          </div>
+        </form>
+      </div>
+    </section>
+
+    <!-- 5. RECORDS / PROPER REPORT -->
+    <section id="screen-records" hidden aria-labelledby="records-heading">
+      <div class="container">
+        <div class="page-head">
+          <h1 id="records-heading">Records</h1>
+          <div class="head-btns">
+            <button type="button" id="btn-records-sync" class="btn btn-outline btn-sm">Sync</button>
+            <a id="records-sheet-link" href="#" target="_blank" rel="noopener noreferrer" class="btn btn-primary btn-sm">Drive ↗</a>
+          </div>
+        </div>
+
+        <div class="search-row">
+          <input type="search" id="records-search" placeholder="Search date, officer, point..." aria-label="Search records">
+        </div>
+
+        <section id="records-accordion" class="date-list" aria-label="Patrol reports by date"></section>
+      </div>
+    </section>
+  </main>
+
+  <!-- QR Scanner Dialog -->
+  <dialog id="qr-scanner-dialog" closedby="any" aria-labelledby="qr-dialog-title">
+    <div class="dlg-head">
+      <h1 id="qr-dialog-title">Scan QR</h1>
+      <button type="button" class="dlg-x" data-close-dialog="qr-scanner-dialog" aria-label="Close">✕</button>
+    </div>
+    <div class="dlg-body">
+      <div class="cam-box">
+        <video id="qr-video" autoplay playsinline muted></video>
+        <div class="cam-reticle" aria-hidden="true"></div>
+        <canvas id="qr-canvas" hidden></canvas>
+      </div>
+      <p id="qr-scanner-status" class="cam-status">Starting camera...</p>
+      <div class="dlg-foot">
+        <label class="btn btn-outline btn-sm file-label">
+          <span>QR Image</span>
+          <input type="file" id="qr-dialog-image-input" accept="image/*" hidden>
+        </label>
+        <button type="button" class="btn btn-outline btn-sm" data-close-dialog="qr-scanner-dialog">Close</button>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- Live Camera Dialog -->
+  <dialog id="camera-dialog" closedby="any" aria-labelledby="camera-dialog-title">
+    <div class="dlg-head">
+      <h1 id="camera-dialog-title">Camera</h1>
+      <button type="button" class="dlg-x" data-close-dialog="camera-dialog" aria-label="Close">✕</button>
+    </div>
+    <div class="dlg-body">
+      <div class="cam-box">
+        <video id="capture-video" autoplay playsinline muted></video>
+        <canvas id="capture-canvas" hidden></canvas>
+      </div>
+      <p id="camera-status" class="cam-status">Ready</p>
+      <div class="dlg-foot">
+        <button type="button" id="btn-snap-photo" class="btn btn-primary btn-sm">Photo</button>
+        <button type="button" id="btn-rec-video" class="btn btn-amber btn-sm">Record</button>
+        <button type="button" id="btn-stop-video" class="btn btn-danger btn-sm" hidden>Stop</button>
+        <button type="button" class="btn btn-outline btn-sm" data-close-dialog="camera-dialog">Close</button>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- End Patrol Confirm Dialog -->
+  <dialog id="complete-patrol-dialog" closedby="any" aria-labelledby="complete-dialog-title">
+    <div class="dlg-head">
+      <h1 id="complete-dialog-title">End Patrol?</h1>
+      <button type="button" class="dlg-x" data-close-dialog="complete-patrol-dialog" aria-label="Close">✕</button>
+    </div>
+    <div class="dlg-body">
+      <p id="complete-dialog-summary" class="dlg-msg"></p>
+      <form method="dialog" class="dlg-foot">
+        <button type="submit" value="cancel" class="btn btn-outline btn-sm" autofocus>Cancel</button>
+        <button type="submit" value="confirm" class="btn btn-danger btn-sm">End Patrol</button>
+      </form>
+    </div>
+  </dialog>
+
+  <!-- QR Codes Dialog -->
+  <dialog id="qr-sheet-dialog" class="dlg-wide" closedby="any" aria-labelledby="qr-sheet-title">
+    <div class="dlg-head">
+      <h1 id="qr-sheet-title">QR Codes</h1>
+      <button type="button" class="dlg-x" data-close-dialog="qr-sheet-dialog" aria-label="Close">✕</button>
+    </div>
+    <div class="dlg-body">
+      <div id="qr-sheet-grid" class="qr-grid"></div>
+      <div class="dlg-foot">
+        <button type="button" id="btn-print-qrs" class="btn btn-primary btn-sm">Print</button>
+        <button type="button" class="btn btn-outline btn-sm" data-close-dialog="qr-sheet-dialog">Close</button>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- Online-Only Guard -->
+  <dialog id="offline-dialog" closedby="none" aria-labelledby="offline-title">
+    <div class="dlg-body offline-box">
+      <h1 id="offline-title">No Internet</h1>
+      <p>Online connection required.</p>
+      <button type="button" id="btn-retry-online" class="btn btn-primary btn-sm" autofocus>Retry</button>
+    </div>
+  </dialog>
+
+  <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+
+  <script src="/vendor/jsQR.js"></script>
+  <script src="/app.js"></script>
+</body>
+</html>

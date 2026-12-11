@@ -1,0 +1,19 @@
+{
+  "folderId": "1E41-iNsEZiLaxBzFFn8OFzNq-nYmqpY4",
+  "folderName": "Patrol Web App Records",
+  "folderUrl": "https://drive.google.com/drive/folders/1E41-iNsEZiLaxBzFFn8OFzNq-nYmqpY4",
+  "mediaFolderId": "1Kp56N5GmvjwHPvXJalWMjjPt0MAhmkRR",
+  "mediaFolderUrl": "https://drive.google.com/drive/folders/1Kp56N5GmvjwHPvXJalWMjjPt0MAhmkRR",
+  "spreadsheetId": "1pZ2xnthIkQ4c7C5giY6T8ti4PlDXGFZ9TyjNObbpAW8",
+  "spreadsheetName": "Patrol_Records_Database",
+  "spreadsheetUrl": "https://docs.google.com/spreadsheets/d/1pZ2xnthIkQ4c7C5giY6T8ti4PlDXGFZ9TyjNObbpAW8/edit",
+  "jsonFileId": "1Tyjf_9UnGje2cMfpFzTEtmfMQs7zm0x4",
+  "jsonFileName": "Patrol_Records_Sync.json",
+  "jsonFileUrl": "https://drive.google.com/file/d/1Tyjf_9UnGje2cMfpFzTEtmfMQs7zm0x4/view",
+  "sheetTabs": {
+    "sessions": "Patrol_Sessions",
+    "entries": "Point_Entries",
+    "checkpoints": "Checkpoints",
+    "officers": "Officers"
+  }
+}
