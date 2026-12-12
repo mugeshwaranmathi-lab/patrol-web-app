@@ -306,18 +306,18 @@
   <!-- Cloud Setup Dialog -->
   <dialog id="setup-dialog" closedby="any" aria-labelledby="setup-dialog-title">
     <div class="dlg-head">
-      <h1 id="setup-dialog-title">Cloud Setup</h1>
+      <h1 id="setup-dialog-title">Google Drive Setup</h1>
       <button type="button" class="dlg-x" data-close-dialog="setup-dialog" aria-label="Close">✕</button>
     </div>
     <div class="dlg-body">
       <form id="setup-form">
         <div class="field">
-          <label for="setup-supa-key">Supabase Publishable / Anon Key</label>
-          <input type="text" id="setup-supa-key" placeholder="sb_publishable_... or eyJhbGci...">
+          <label for="setup-drive-api">Google Drive Web App URL (Apps Script)</label>
+          <input type="text" id="setup-drive-api" placeholder="https://script.google.com/macros/s/.../exec">
         </div>
         <div class="field">
-          <label for="setup-drive-hook">Google Drive Sync Webhook URL (Optional)</label>
-          <input type="text" id="setup-drive-hook" placeholder="https://script.google.com/macros/s/.../exec">
+          <label for="setup-supa-key">Supabase Anon Key (Optional)</label>
+          <input type="text" id="setup-supa-key" placeholder="Optional">
         </div>
         <div class="dlg-foot">
           <button type="button" class="btn btn-outline btn-sm" data-close-dialog="setup-dialog">Close</button>

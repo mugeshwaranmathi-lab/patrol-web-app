@@ -2,7 +2,7 @@
   'use strict';
 
   const BASE_CFG = window.PATROL_CONFIG || {};
-  const LOCAL_CFG_KEY = 'patrol_cloud_cfg_v1';
+  const LOCAL_CFG_KEY = 'patrol_cloud_cfg_v2';
   const LOCAL_DATA_KEY = 'patrol_fallback_data_v1';
 
   const QR_SVGS = {
@@ -18,19 +18,20 @@
     let saved = {};
     try { saved = JSON.parse(localStorage.getItem(LOCAL_CFG_KEY) || '{}'); } catch {}
     return {
-      supabaseUrl: (BASE_CFG.supabaseUrl || 'https://dbhkvblvlqladakbnzdk.supabase.co').replace(/\/$/, ''),
-      supabaseAnonKey: (saved.supabaseAnonKey || BASE_CFG.supabaseAnonKey || '').trim(),
+      driveApiUrl: (saved.driveApiUrl || BASE_CFG.driveApiUrl || '').trim(),
       driveSheetUrl: BASE_CFG.driveSheetUrl || 'https://docs.google.com/spreadsheets/d/1pZ2xnthIkQ4c7C5giY6T8ti4PlDXGFZ9TyjNObbpAW8/edit',
-      driveWebhookUrl: (saved.driveWebhookUrl || BASE_CFG.driveWebhookUrl || '').trim()
+      supabaseUrl: (BASE_CFG.supabaseUrl || 'https://dbhkvblvlqladakbnzdk.supabase.co').replace(/\/$/, ''),
+      supabaseAnonKey: (saved.supabaseAnonKey || BASE_CFG.supabaseAnonKey || '').trim()
     };
   }
 
-  function hasSupabase() {
-    const c = getCloudConfig();
-    return Boolean(c.supabaseUrl && c.supabaseAnonKey);
+  function getStorageMode() {
+    const cfg = getCloudConfig();
+    if (cfg.driveApiUrl) return 'drive';
+    if (cfg.supabaseUrl && cfg.supabaseAnonKey) return 'supabase';
+    return 'local';
   }
 
-  // Fallback local data if Supabase Anon Key hasn't been added yet
   const DEFAULT_LOCAL = {
     officers: [
       { userId: 'OFF-101', officerName: 'Officer Mugeshwaran', password: 'patrol123', role: 'officer' },
@@ -118,8 +119,38 @@
     if (online && dlg.open) dlg.close();
   }
 
-  // ==================== SUPABASE RPC + STORAGE + DRIVE WEBHOOK ====================
-  async function rpc(fnName, args = {}) {
+  // ==================== 1. GOOGLE DRIVE APPS SCRIPT BACKEND ====================
+  async function driveCall(action, payload = {}) {
+    if (!navigator.onLine) { setOnline(false); throw new Error('No internet connection.'); }
+    const cfg = getCloudConfig();
+    let res;
+    try {
+      res = await fetch(cfg.driveApiUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body: JSON.stringify({ action, token: state.token, ...payload }),
+        redirect: 'follow',
+        cache: 'no-store'
+      });
+    } catch {
+      setOnline(false);
+      throw new Error('Cannot reach Google Drive storage.');
+    }
+    setOnline(true);
+    const data = await res.json().catch(() => ({ ok: false, error: 'Invalid server response' }));
+    if (!data.ok) {
+      const msg = data.error || 'Request failed';
+      if (msg.toLowerCase().includes('unauthorized') && action !== 'login') {
+        state.token = ''; state.officer = null; sessionStorage.removeItem('patrol_cloud_token');
+        nav('login');
+      }
+      throw new Error(msg);
+    }
+    return data;
+  }
+
+  // ==================== 2. SUPABASE RPC BACKEND (OPTIONAL) ====================
+  async function supaRpc(fnName, args = {}) {
     if (!navigator.onLine) { setOnline(false); throw new Error('No internet connection.'); }
     const cfg = getCloudConfig();
     let res;
@@ -141,7 +172,7 @@
     setOnline(true);
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
-      const msg = data.message || data.error_description || data.hint || 'Request failed';
+      const msg = data.message || data.error_description || 'Request failed';
       if (msg.toLowerCase().includes('unauthorized') && fnName !== 'rpc_patrol_login') {
         state.token = ''; state.officer = null; sessionStorage.removeItem('patrol_cloud_token');
         nav('login');
@@ -169,43 +200,33 @@
     return `${cfg.supabaseUrl}/storage/v1/object/public/patrol-media/${objPath}`;
   }
 
-  async function fileToBase64(file) {
-    return new Promise((resolve, reject) => {
+  // Compress large phone photos neatly before uploading to Google Drive
+  async function prepareMediaForDrive(file) {
+    if (file.type.startsWith('image/')) {
+      try {
+        const url = URL.createObjectURL(file);
+        const img = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = url; });
+        URL.revokeObjectURL(url);
+        const maxSide = 1280;
+        let w = img.naturalWidth, h = img.naturalHeight;
+        if (w > maxSide || h > maxSide) {
+          const scale = maxSide / Math.max(w, h);
+          w = Math.round(w * scale);
+          h = Math.round(h * scale);
+        }
+        const c = document.createElement('canvas'); c.width = w; c.height = h;
+        c.getContext('2d').drawImage(img, 0, 0, w, h);
+        const dataUrl = c.toDataURL('image/jpeg', 0.82);
+        return { base64: dataUrl.split(',')[1], mimeType: 'image/jpeg', filename: file.name.replace(/\.[^.]+$/, '') + '.jpg' };
+      } catch {}
+    }
+    const base64 = await new Promise((resolve, reject) => {
       const r = new FileReader();
       r.onload = () => resolve(String(r.result).split(',')[1] || '');
       r.onerror = reject;
       r.readAsDataURL(file);
     });
-  }
-
-  async function syncToDriveWebhook(sessions, entries, checkpoints, mediaUpload = null) {
-    const cfg = getCloudConfig();
-    if (!cfg.driveWebhookUrl) return null;
-    try {
-      let mediaUrl = null;
-      if (mediaUpload) {
-        const upRes = await fetch(cfg.driveWebhookUrl, {
-          method: 'POST',
-          body: JSON.stringify({ action: 'upload_media', ...mediaUpload })
-        });
-        const upJson = await upRes.json().catch(() => null);
-        if (upJson?.url) mediaUrl = upJson.url;
-      }
-      const sessionRows = [
-        ['Session ID', 'Patrol Date', 'Officer ID', 'Officer Name', 'Start Time', 'Completed Time', 'Total Time Taken', 'Total Seconds', 'Points Completed', 'Status', 'Last Synced At'],
-        ...sessions.map((s) => [s.id, s.patrolDate, s.officerId, s.officerName, fmtDateTime(s.startedAt), s.completedAt ? fmtDateTime(s.completedAt) : 'In Progress', fmtDur(s.totalDurationSec), String(s.totalDurationSec || 0), String(s.pointsCompleted || 0), s.status === 'completed' ? 'Completed' : 'In Progress', fmtDateTime(new Date().toISOString())])
-      ];
-      const entryRows = [
-        ['Entry ID', 'Session ID', 'Patrol Date', 'Locked Timestamp', 'Officer ID', 'Officer Name', 'Point No', 'Scan Location', 'Entry Method', 'Point Time Taken', 'Point Seconds', 'Inspection Seconds', 'Elapsed From Start', 'Status', 'Remarks', 'Media Type', 'Media Drive Link'],
-        ...entries.map((e) => [e.id, e.sessionId, e.patrolDate, fmtDateTime(e.submittedAt), e.officerId, e.officerName, `Point ${e.pointNo}`, e.scanLocation, e.entryMethod === 'qr' ? 'QR Scan' : 'Manual Entry', fmtDur(e.pointDurationSec), String(e.pointDurationSec || 0), String(e.inspectionDurationSec || 0), fmtDur(e.elapsedFromStartSec), 'Completed', e.remarks || '', e.mediaType || 'None', e.mediaDriveUrl || e.mediaLocalUrl || ''])
-      ];
-      const checkpointRows = [['Point No', 'QR Code', 'Location Name', 'Status'], ...checkpoints.map((c) => [`Point ${c.pointNo}`, c.qrCode, c.locationName, 'Active'])];
-      await fetch(cfg.driveWebhookUrl, {
-        method: 'POST',
-        body: JSON.stringify({ action: 'sync_all', sessionRows, entryRows, checkpointRows, officerRows: [['User ID', 'Officer Name', 'Role', 'Status']] })
-      });
-      return mediaUrl;
-    } catch { return null; }
+    return { base64, mimeType: file.type || 'application/octet-stream', filename: file.name };
   }
 
   function groupRecords(sessions, entries) {
@@ -232,13 +253,16 @@
     const cfg = getCloudConfig();
     $('#home-drive-link').href = cfg.driveSheetUrl;
     $('#records-sheet-link').href = cfg.driveSheetUrl;
-    if (hasSupabase()) {
-      try {
-        const h = await rpc('rpc_patrol_health');
+    const mode = getStorageMode();
+    try {
+      if (mode === 'drive') {
+        const h = await driveCall('health');
         if (h.serverTimeIso) state.serverOffsetMs = new Date(h.serverTimeIso).getTime() - Date.now();
-        return true;
-      } catch { return true; }
-    }
+      } else if (mode === 'supabase') {
+        const h = await supaRpc('rpc_patrol_health');
+        if (h.serverTimeIso) state.serverOffsetMs = new Date(h.serverTimeIso).getTime() - Date.now();
+      }
+    } catch {}
     return true;
   }
 
@@ -263,9 +287,11 @@
   }
 
   async function loadHome() {
-    if (hasSupabase()) {
-      const d = await rpc('rpc_patrol_state', { p_token: state.token });
-      applyStatePayload(d);
+    const mode = getStorageMode();
+    if (mode === 'drive') {
+      applyStatePayload(await driveCall('state'));
+    } else if (mode === 'supabase') {
+      applyStatePayload(await supaRpc('rpc_patrol_state', { p_token: state.token }));
     } else if (state.officer) {
       $('#header-officer-meta').textContent = `${state.officer.officerName} (${state.officer.userId})`;
     }
@@ -273,9 +299,11 @@
   }
 
   async function loadPatrol() {
-    if (hasSupabase()) {
-      const d = await rpc('rpc_patrol_state', { p_token: state.token });
-      applyStatePayload(d);
+    const mode = getStorageMode();
+    if (mode === 'drive') {
+      applyStatePayload(await driveCall('state'));
+    } else if (mode === 'supabase') {
+      applyStatePayload(await supaRpc('rpc_patrol_state', { p_token: state.token }));
     } else {
       const s = localData.sessions.find((x) => x.officerId === state.officer.userId && x.status === 'in_progress') || null;
       const e = s ? localData.entries.filter((x) => x.sessionId === s.id) : [];
@@ -332,9 +360,12 @@
 
   async function openEntry(method, rawInput) {
     try {
+      const mode = getStorageMode();
       let d;
-      if (hasSupabase()) {
-        d = await rpc('rpc_patrol_open_point', { p_token: state.token, p_entry_method: method, p_raw_input: String(rawInput) });
+      if (mode === 'drive') {
+        d = await driveCall('open_point', { entryMethod: method, rawInput: String(rawInput) });
+      } else if (mode === 'supabase') {
+        d = await supaRpc('rpc_patrol_open_point', { p_token: state.token, p_entry_method: method, p_raw_input: String(rawInput) });
       } else {
         let s = localData.sessions.find((x) => x.officerId === state.officer.userId && x.status === 'in_progress');
         const nowIso = new Date().toISOString();
@@ -391,8 +422,13 @@
   }
 
   async function loadRecords() {
-    if (hasSupabase()) {
-      const d = await rpc('rpc_patrol_records', { p_token: state.token });
+    const mode = getStorageMode();
+    if (mode === 'drive') {
+      const d = await driveCall('records');
+      state.dateGroups = groupRecords(d.sessions || [], d.entries || []);
+      if (d.checkpoints) state.checkpoints = d.checkpoints;
+    } else if (mode === 'supabase') {
+      const d = await supaRpc('rpc_patrol_records', { p_token: state.token });
       state.dateGroups = groupRecords(d.sessions || [], d.entries || []);
       if (d.checkpoints) state.checkpoints = d.checkpoints;
     } else {
@@ -415,6 +451,16 @@
     a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
     a.download = `Patrol_Report_${session.patrolDate}_${session.officerId}.csv`;
     a.click();
+  }
+
+  function getThumbUrl(e) {
+    if (e.mediaDriveId && e.mediaType !== 'video') {
+      return `https://drive.google.com/thumbnail?id=${encodeURIComponent(e.mediaDriveId)}&sz=w240`;
+    }
+    if (e.mediaLocalUrl && (e.mediaLocalUrl.startsWith('http') || e.mediaLocalUrl.startsWith('data:')) && e.mediaType !== 'video') {
+      return e.mediaLocalUrl;
+    }
+    return null;
   }
 
   function renderRecords(filter = '') {
@@ -466,8 +512,8 @@
                   </thead>
                   <tbody>
                     ${s.entries.length ? s.entries.map((e) => {
-                      const imgUrl = e.mediaLocalUrl && e.mediaLocalUrl.startsWith('http') ? e.mediaLocalUrl : (e.mediaLocalUrl && e.mediaLocalUrl.startsWith('data:') ? e.mediaLocalUrl : null);
-                      const linkUrl = e.mediaDriveUrl || imgUrl;
+                      const thumb = getThumbUrl(e);
+                      const linkUrl = e.mediaDriveUrl || (e.mediaLocalUrl && e.mediaLocalUrl.startsWith('http') ? e.mediaLocalUrl : null);
                       return `
                       <tr>
                         <td><strong>Point ${esc(e.pointNo)}</strong></td>
@@ -476,7 +522,7 @@
                         <td class="tabular-nums"><strong>${esc(fmtDur(e.pointDurationSec))}</strong></td>
                         <td class="tabular-nums">${esc(fmtTime(e.submittedAt))}</td>
                         <td>${esc(e.remarks || '—')}</td>
-                        <td>${imgUrl && e.mediaType !== 'video' ? `<a href="${esc(linkUrl)}" target="_blank" rel="noopener"><img class="report-thumb" src="${esc(imgUrl)}" alt="Point ${esc(e.pointNo)}"></a>` : (linkUrl ? `<a class="media-link" href="${esc(linkUrl)}" target="_blank" rel="noopener">${e.mediaType === 'video' ? 'Video ↗' : 'View ↗'}</a>` : '—')}</td>
+                        <td>${thumb ? `<a href="${esc(linkUrl || thumb)}" target="_blank" rel="noopener"><img class="report-thumb" src="${esc(thumb)}" alt="Point ${esc(e.pointNo)}"></a>` : (linkUrl ? `<a class="media-link" href="${esc(linkUrl)}" target="_blank" rel="noopener">${e.mediaType === 'video' ? 'Video ↗' : 'View ↗'}</a>` : '—')}</td>
                       </tr>`;
                     }).join('') : `<tr><td colspan="7">No points checked.</td></tr>`}
                   </tbody>
@@ -561,8 +607,8 @@
 
   function openSetupDialog() {
     const cfg = getCloudConfig();
+    $('#setup-drive-api').value = cfg.driveApiUrl;
     $('#setup-supa-key').value = cfg.supabaseAnonKey;
-    $('#setup-drive-hook').value = cfg.driveWebhookUrl;
     $('#setup-dialog').showModal();
   }
 
@@ -580,8 +626,8 @@
     $('#setup-form').addEventListener('submit', async (e) => {
       e.preventDefault();
       localStorage.setItem(LOCAL_CFG_KEY, JSON.stringify({
-        supabaseAnonKey: $('#setup-supa-key').value.trim(),
-        driveWebhookUrl: $('#setup-drive-hook').value.trim()
+        driveApiUrl: $('#setup-drive-api').value.trim(),
+        supabaseAnonKey: $('#setup-supa-key').value.trim()
       }));
       $('#setup-dialog').close();
       await checkHealth();
@@ -596,8 +642,13 @@
       try {
         const userId = $('#login-userid').value.trim();
         const password = $('#login-password').value;
-        if (hasSupabase()) {
-          const d = await rpc('rpc_patrol_login', { p_user_id: userId, p_password: password });
+        const mode = getStorageMode();
+        if (mode === 'drive') {
+          const d = await driveCall('login', { userId, password });
+          state.token = d.token; state.officer = d.officer;
+          sessionStorage.setItem('patrol_cloud_token', d.token);
+        } else if (mode === 'supabase') {
+          const d = await supaRpc('rpc_patrol_login', { p_user_id: userId, p_password: password });
           state.token = d.token; state.officer = d.officer;
           sessionStorage.setItem('patrol_cloud_token', d.token);
         } else {
@@ -626,7 +677,7 @@
 
     $('#btn-back').addEventListener('click', () => { if (state.screen === 'entry') { state.openedEntry = null; clearMedia(); loadPatrol(); } else loadHome(); });
     $('#btn-logout').addEventListener('click', async () => {
-      if (hasSupabase() && state.token) { try { await rpc('rpc_patrol_logout', { p_token: state.token }); } catch {} }
+      if (getStorageMode() === 'supabase' && state.token) { try { await supaRpc('rpc_patrol_logout', { p_token: state.token }); } catch {} }
       state.token = ''; state.officer = null; sessionStorage.removeItem('patrol_cloud_token');
       nav('login');
     });
@@ -646,13 +697,14 @@
     });
     $('#btn-print-qrs').addEventListener('click', () => window.print());
 
-    // Single Start / End Toggle Button
     $('#btn-patrol-toggle').addEventListener('click', async () => {
       if (!state.activeSession) {
         try {
-          if (hasSupabase()) {
-            const d = await rpc('rpc_patrol_start', { p_token: state.token });
-            applyStatePayload(d);
+          const mode = getStorageMode();
+          if (mode === 'drive') {
+            applyStatePayload(await driveCall('start'));
+          } else if (mode === 'supabase') {
+            applyStatePayload(await supaRpc('rpc_patrol_start', { p_token: state.token }));
           } else {
             const s = { id: `PTR-${fmtDateKey().replace(/-/g, '')}-${Math.random().toString(16).slice(2, 8).toUpperCase()}`, patrolDate: fmtDateKey(), officerId: state.officer.userId, officerName: state.officer.officerName, startedAt: new Date().toISOString(), completedAt: null, totalDurationSec: 0, pointsCompleted: 0, status: 'in_progress' };
             localData.sessions.unshift(s); saveLocalData();
@@ -672,11 +724,13 @@
       if (v !== 'confirm') return;
       try {
         let totalSec = 1;
-        if (hasSupabase()) {
-          const d = await rpc('rpc_patrol_complete', { p_token: state.token });
+        const mode = getStorageMode();
+        if (mode === 'drive') {
+          const d = await driveCall('complete');
           totalSec = d.session.totalDurationSec;
-          const rec = await rpc('rpc_patrol_records', { p_token: state.token });
-          await syncToDriveWebhook(rec.sessions || [], rec.entries || [], rec.checkpoints || []);
+        } else if (mode === 'supabase') {
+          const d = await supaRpc('rpc_patrol_complete', { p_token: state.token });
+          totalSec = d.session.totalDurationSec;
         } else {
           const s = localData.sessions.find((x) => x.id === state.activeSession.id);
           if (s) {
@@ -733,36 +787,49 @@
       if (!e.currentTarget.checkValidity()) { e.currentTarget.reportValidity(); return; }
       const btn = $('#btn-submit-entry'); btn.disabled = true; btn.textContent = 'Saving...';
       try {
-        let mediaType = null, mediaUrl = null, mediaDriveUrl = null;
-        if (state.mediaFile) {
-          mediaType = state.mediaFile.type.startsWith('video/') ? 'video' : 'photo';
-          if (hasSupabase()) {
-            try { mediaUrl = await uploadMediaToSupabase(state.mediaFile, state.openedEntry.pointNo); } catch {}
-          } else {
-            mediaUrl = `data:${state.mediaFile.type};base64,${await fileToBase64(state.mediaFile)}`;
-          }
-          if (getCloudConfig().driveWebhookUrl) {
-            const b64 = await fileToBase64(state.mediaFile);
-            mediaDriveUrl = await syncToDriveWebhook([], [], [], { filename: state.mediaFile.name, mimeType: state.mediaFile.type, base64: b64 });
-          }
-        }
+        const mode = getStorageMode();
+        const ptNo = state.openedEntry.pointNo;
+        let durSec = 1;
 
-        let durSec = 1, ptNo = state.openedEntry.pointNo;
-        if (hasSupabase()) {
-          const d = await rpc('rpc_patrol_submit_point', {
+        if (mode === 'drive') {
+          const payload = {
+            openToken: state.openedEntry.openToken,
+            remarks: $('#entry-remarks').value.trim(),
+            customLocation: state.openedEntry.scanLocation ? '' : $('#entry-location').value.trim()
+          };
+          if (state.mediaFile) {
+            const media = await prepareMediaForDrive(state.mediaFile);
+            payload.mediaBase64 = media.base64;
+            payload.mediaMimeType = media.mimeType;
+            payload.mediaFilename = media.filename;
+          }
+          const d = await driveCall('submit_point', payload);
+          durSec = d.entry.pointDurationSec;
+          applyStatePayload(d.state);
+        } else if (mode === 'supabase') {
+          let mediaType = null, mediaUrl = null;
+          if (state.mediaFile) {
+            mediaType = state.mediaFile.type.startsWith('video/') ? 'video' : 'photo';
+            try { mediaUrl = await uploadMediaToSupabase(state.mediaFile, ptNo); } catch {}
+          }
+          const d = await supaRpc('rpc_patrol_submit_point', {
             p_token: state.token,
             p_lock_token: state.openedEntry.openToken,
             p_remarks: $('#entry-remarks').value.trim(),
             p_custom_location: state.openedEntry.scanLocation ? '' : $('#entry-location').value.trim(),
             p_media_type: mediaType,
             p_media_url: mediaUrl,
-            p_media_drive_url: mediaDriveUrl
+            p_media_drive_url: null
           });
           durSec = d.entry.pointDurationSec;
           applyStatePayload(d.state);
-          const rec = await rpc('rpc_patrol_records', { p_token: state.token });
-          await syncToDriveWebhook(rec.sessions || [], rec.entries || [], rec.checkpoints || []);
         } else {
+          let mediaType = null, mediaUrl = null;
+          if (state.mediaFile) {
+            mediaType = state.mediaFile.type.startsWith('video/') ? 'video' : 'photo';
+            const prep = await prepareMediaForDrive(state.mediaFile);
+            mediaUrl = `data:${prep.mimeType};base64,${prep.base64}`;
+          }
           const s = localData.sessions.find((x) => x.id === state.openedEntry.sessionId);
           const prev = localData.entries.filter((x) => x.sessionId === s.id);
           const subIso = new Date().toISOString();
@@ -776,7 +843,7 @@
             entryMethod: state.openedEntry.entryMethod, openedAt: state.openedEntry.openedAt, submittedAt: subIso,
             pointDurationSec: durSec, inspectionDurationSec: Math.max(1, Math.round((Date.now() - new Date(state.openedEntry.openedAt).getTime()) / 1000)),
             elapsedFromStartSec: elapSec, status: 'completed', remarks: $('#entry-remarks').value.trim(),
-            mediaType, mediaLocalUrl: mediaUrl, mediaDriveUrl
+            mediaType, mediaLocalUrl: mediaUrl, mediaDriveUrl: null
           });
           s.pointsCompleted = localData.entries.filter((x) => x.sessionId === s.id).length;
           s.totalDurationSec = elapSec;
@@ -821,7 +888,7 @@
     initEvents();
     setInterval(checkHealth, 25000);
     await checkHealth();
-    if (state.token && hasSupabase()) {
+    if (state.token && getStorageMode() !== 'local') {
       try { await loadHome(); return; } catch {}
     }
     nav('login');
